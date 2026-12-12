@@ -141,8 +141,13 @@ public final class FBProfileRegistry {
             let tmp = path + ".tmp"
             try data.write(to: URL(fileURLWithPath: tmp), options: [.atomic])
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp)
-            _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: path),
-                                                      withItemAt: URL(fileURLWithPath: tmp))
+            // Atomic publish via rename(2). Ubuntu compat: FileManager.replaceItemAt is
+            // unimplemented in swift-corelibs-foundation (throws on Linux -> save silently
+            // lost, profiles.json never created); rename(2) is the same syscall
+            // replaceItemAt ends up calling on macOS — atomic within the directory.
+            if rename(tmp, path) != 0 {
+                log.error("Profile", "registry rename failed at \(path) errno=\(errno)")
+            }
         } catch {
             log.error("Profile", "registry save failed at \(path): \(error)")
         }

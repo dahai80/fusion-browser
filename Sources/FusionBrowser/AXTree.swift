@@ -21,11 +21,21 @@ public final class FBAXTreeExtractor {
     // T2.1: run injected walker via FBWebView, parse FBExtractResult.
     // Sync wrapper: blocks on semaphore (called from ActionDriver watchdog block on bg queue).
     // E-17~20 (#68): pure-Swift extractor — Rust core removed; FBAXTreeReducer is the only path.
+    // Ubuntu compat: the WKWebView hop is macOS-only; the decode+reducer core below
+    // (extract(rawJSON:)) stays portable so Linux can build + test it.
+    #if canImport(WebKit)
     public func extract(webview: FBWebView) -> (result: FBExtractResult?, markdown: String, audit: SecurityAuditResult, error: FBError?) {
         guard let raw = webview.evaluateJSSync(FBWalkerScript.extract) as? String else {
             log.warn("AXTree", "walker returned non-string")
             return (nil, "", SecurityAuditResult(), .internalError)
         }
+        return extract(rawJSON: raw)
+    }
+    #endif
+
+    // Portable decode + mapping install + reduction. macOS callers reach this via
+    // extract(webview:); Linux tests call it directly with a walker JSON string.
+    public func extract(rawJSON raw: String) -> (result: FBExtractResult?, markdown: String, audit: SecurityAuditResult, error: FBError?) {
         guard let data = raw.data(using: .utf8) else {
             return (nil, "", SecurityAuditResult(), .internalError)
         }
