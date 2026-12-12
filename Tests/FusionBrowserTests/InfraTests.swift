@@ -230,6 +230,8 @@ final class MetricsTests: XCTestCase {
     }
 }
 
+// Ubuntu compat: classifyCrash lives on FBActionDriver (WebKit-bound, not built on Linux).
+#if canImport(WebKit)
 final class SchedulerTests: XCTestCase {
     func testMaxActionsExceeded() {
         let g = FBSchedulingGuards(maxActions: 3, taskTimeoutMs: 60_000, repeatActionBreak: 99, rebuildDepthCap: 1)
@@ -297,6 +299,7 @@ final class SchedulerTests: XCTestCase {
                        "cap exhausted only after a real replay")
     }
 }
+#endif
 
 final class ErrorModelTests: XCTestCase {
     func testErrorCodableRoundTrip() throws {
@@ -314,6 +317,8 @@ final class ErrorModelTests: XCTestCase {
     }
 }
 
+// Ubuntu compat: FBSessionManager/FBCredentialManager are WebKit-bound (not built on Linux).
+#if canImport(WebKit)
 final class QuotaTests: XCTestCase {
     func testHostQuotaScalesWithRAM() {
         let q = FBResourceQuota.forHost()
@@ -497,6 +502,7 @@ final class QuotaTests: XCTestCase {
         _ = mgr.close(sessionId: resp.sessionId)
     }
 }
+#endif
 
 final class ConfigDecodeTests: XCTestCase {
     // L-17: loadConfig must exit(1) on a present-but-malformed config (not silently fall back

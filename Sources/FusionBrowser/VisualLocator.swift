@@ -37,6 +37,11 @@ public struct FBPredictedCoord: Equatable {
 
 // Pluggable HTTP transport so the predictor is unit-testable without a live model
 // (fusion-mlx VLM load is integration-only; per project rule LLM tests must real-load).
+// Ubuntu compat: URLSession/URLRequest live in FoundationNetworking on Linux.
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
 public protocol FBHTTPClient {
     func post(url: String, body: Data, timeoutMs: Int) -> Data?
 }
@@ -178,7 +183,15 @@ public final class FBVisualLocator {
     // numeric bridging so booleans fail closed.
     private func numberValue(_ v: Any?) -> Double? {
         guard let n = v as? NSNumber else { return nil }
+        // M-16 boolean fail-close. Ubuntu compat: CFGetTypeID/CFBooleanGetTypeID are
+        // CoreFoundation, absent from swift-corelibs-foundation's CF subset on Linux
+        // — CFBooleanbridging via objCType "c" (bool char) is the portable check
+        // (JSONSerialization on Linux boxes booleans as __NSCFBoolean/NSNumber(char)).
+        #if os(macOS)
         if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+        #else
+        if let t = String(validatingUTF8: n.objCType), t == "c" { return nil }
+        #endif
         return n.doubleValue
     }
 }

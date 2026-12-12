@@ -53,36 +53,6 @@ public struct FBImportedCookie {
     }
 }
 
-public struct FBCookieImportConfig: Codable, Equatable {
-    public var chromeUserDataDir: String
-    public var edgeUserDataDir: String
-    public var firefoxProfilesDir: String
-
-    public init(chromeUserDataDir: String, edgeUserDataDir: String, firefoxProfilesDir: String) {
-        self.chromeUserDataDir = chromeUserDataDir
-        self.edgeUserDataDir = edgeUserDataDir
-        self.firefoxProfilesDir = firefoxProfilesDir
-    }
-
-    // Partial config JSON is allowed per key — a harness can override just the
-    // firefox dir and keep the real chrome/edge defaults.
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = FBCookieImportConfig.default
-        chromeUserDataDir = try c.decodeIfPresent(String.self, forKey: .chromeUserDataDir) ?? d.chromeUserDataDir
-        edgeUserDataDir = try c.decodeIfPresent(String.self, forKey: .edgeUserDataDir) ?? d.edgeUserDataDir
-        firefoxProfilesDir = try c.decodeIfPresent(String.self, forKey: .firefoxProfilesDir) ?? d.firefoxProfilesDir
-    }
-
-    public static let `default`: FBCookieImportConfig = {
-        let support = NSHomeDirectory() + "/Library/Application Support"
-        return FBCookieImportConfig(
-            chromeUserDataDir: support + "/Google/Chrome",
-            edgeUserDataDir: support + "/Microsoft Edge",
-            firefoxProfilesDir: support + "/Firefox/Profiles")
-    }()
-}
-
 public final class FBBrowserCookieImporter {
     public struct ImportResult {
         public var cookies: [FBImportedCookie]

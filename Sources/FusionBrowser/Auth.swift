@@ -1,5 +1,11 @@
 import Foundation
+// Ubuntu compat: Apple CryptoKit does not exist on Linux; swift-crypto's `Crypto`
+// module (bundled with the Linux toolchain) provides the identical SHA256 API.
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 
 // FR-10: auth + capability model.
 // Phase 1: shared-secret token. CDP :9222 default off (gate at server layer).
