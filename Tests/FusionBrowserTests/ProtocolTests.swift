@@ -147,6 +147,9 @@ final class ProtocolTests: XCTestCase {
     }
 
     // Issue #46: PNG IHDR parser — real header bytes, wrong magic, truncated, zero dims.
+    // canImport(WebKit): FBActionDriver lives in a macOS-only source excluded from the
+    // Linux portable target (same convention as InfraTests Scheduler/Quota).
+    #if canImport(WebKit)
     func testPngDimensions() {
         let sig: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         var png = Data(sig)
@@ -163,4 +166,5 @@ final class ProtocolTests: XCTestCase {
         var zero = Data(sig); zero.append(contentsOf: Array(repeating: 0, count: 16))
         XCTAssertNil(FBActionDriver.pngDimensions(zero))
     }
+    #endif
 }
