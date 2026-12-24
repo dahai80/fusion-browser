@@ -49,7 +49,10 @@ concurrency:
 jobs:
   build-and-test:
     name: build + unit tests (deterministic)
-    runs-on: macos-15
+    # macos-26: the macos-15 hosted image hung with zero steps executed on 4
+    # consecutive runs on 2026-12-24 (GitHub capacity incident); macos-26 ships
+    # a newer Xcode (Swift 6.x satisfies the package's tools-version 6.0).
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
