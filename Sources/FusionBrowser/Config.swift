@@ -1,4 +1,8 @@
 import Foundation
+// Ubuntu compat: sysconf (_SC_PHYS_PAGES/_SC_PAGE_SIZE) for the RAM probe.
+#if canImport(Glibc)
+import Glibc
+#endif
 
 // FR-08 resource quota + FR-13 scheduling guards + FR-10 allowed origins.
 // Per-node dynamic sizing (NFR-R1): session count & total memory by physical RAM.
@@ -46,12 +50,21 @@ public struct FBResourceQuota: Codable, Equatable {
 }
 
 func physicalRAMGB() -> Int {
+    #if os(macOS)
     var size: UInt64 = 0
     var mib: [Int32] = [CTL_HW, HW_MEMSIZE]
     var len = MemoryLayout<UInt64>.size
     let r = sysctl(&mib, 2, &size, &len, nil, 0)
     if r != 0 { return 8 }
     return Int(size / (1024 * 1024 * 1024))
+    #else
+    // Linux: sysconf page count * page size (same physical-RAM quantity).
+    let pages = sysconf(Int32(_SC_PHYS_PAGES))
+    // _SC_PAGESIZE (not _SC_PAGE_SIZE — the C #define alias is invisible to Swift).
+    let pageSize = sysconf(Int32(_SC_PAGESIZE))
+    guard pages > 0, pageSize > 0 else { return 8 }
+    return Int((Int64(pages) * Int64(pageSize)) / (1024 * 1024 * 1024))
+    #endif
 }
 
 // H-9: host free memory in MB (active+inactive+wired backed out of physmem). Used by
@@ -63,7 +76,20 @@ func physicalRAMGB() -> Int {
 // under memory pressure, so the reported free is a CONSERVATIVE floor, not an optimistic
 // upper bound. Conservative is correct for placement: oversubscription is worse than
 // leaving headroom on the table.
+// Ubuntu compat: Linux reads MemAvailable from /proc/meminfo — the kernel's own
+// conservative allocatable-without-swap estimate (same spirit as the macOS floor;
+// free/active/inactive alone is NOT allocatable under pressure). 0 on probe failure,
+// contract unchanged.
 func freeMemoryMB() -> Int {
+    #if !os(macOS)
+    guard let info = try? String(contentsOfFile: "/proc/meminfo", encoding: .utf8) else { return 0 }
+    for line in info.split(separator: "\n") where line.hasPrefix("MemAvailable:") {
+        let parts = line.split(separator: " ")
+        guard parts.count >= 2, let kb = Int(parts[1]) else { return 0 }
+        return kb / 1024
+    }
+    return 0
+    #else
     var pageSize: vm_size_t = 0
     let ps = withUnsafeMutablePointer(to: &pageSize) { ptr in
         host_page_size(mach_host_self(), ptr)
@@ -83,6 +109,7 @@ func freeMemoryMB() -> Int {
     let used = (active + wired) / (1024 * 1024)
     let free = physMB - used
     return free > 0 ? free : 0
+    #endif
 }
 
 // H-9 / R-10: per-node capacity report — the scheduler-placement input. fusion-browser
@@ -261,6 +288,9 @@ public struct FBEngineConfig: Codable {
     public var rateLimit: FBRateLimitConfig
     // Issue #25: cookie-import source dirs. Defaults are the real macOS browser
     // locations; overridable so a harness/CI can point at a temp fixture profile.
+    // Ubuntu compat: lives HERE (not BrowserCookieImport.swift) — it is a pure
+    // Codable config struct, so the portable core builds without the macOS-only
+    // Security/SQLite3 importer that consumes it.
     public var cookieImport: FBCookieImportConfig
 
     public init(socketPath: String = "/tmp/fusion-browser.sock",
@@ -361,4 +391,37 @@ public struct FBWatchdogPolicyEncoder: Codable, Equatable {
         return FBWatchdogPolicy(navigateMs: navigateMs, clickMs: clickMs, typeMs: typeMs,
                                 scrollMs: scrollMs, screenshotMs: screenshotMs, evaluateMs: evaluateMs)
     }
+}
+
+// Issue #25: cookie-import source dirs. Moved here from BrowserCookieImport.swift
+// (Ubuntu compat): pure Codable config, no Security/SQLite3 — consumed by
+// FBEngineConfig.cookieImport and the macOS-only FBBrowserCookieImporter.
+public struct FBCookieImportConfig: Codable, Equatable {
+    public var chromeUserDataDir: String
+    public var edgeUserDataDir: String
+    public var firefoxProfilesDir: String
+
+    public init(chromeUserDataDir: String, edgeUserDataDir: String, firefoxProfilesDir: String) {
+        self.chromeUserDataDir = chromeUserDataDir
+        self.edgeUserDataDir = edgeUserDataDir
+        self.firefoxProfilesDir = firefoxProfilesDir
+    }
+
+    // Partial config JSON is allowed per key — a harness can override just the
+    // firefox dir and keep the real chrome/edge defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = FBCookieImportConfig.default
+        chromeUserDataDir = try c.decodeIfPresent(String.self, forKey: .chromeUserDataDir) ?? d.chromeUserDataDir
+        edgeUserDataDir = try c.decodeIfPresent(String.self, forKey: .edgeUserDataDir) ?? d.edgeUserDataDir
+        firefoxProfilesDir = try c.decodeIfPresent(String.self, forKey: .firefoxProfilesDir) ?? d.firefoxProfilesDir
+    }
+
+    public static let `default`: FBCookieImportConfig = {
+        let support = NSHomeDirectory() + "/Library/Application Support"
+        return FBCookieImportConfig(
+            chromeUserDataDir: support + "/Google/Chrome",
+            edgeUserDataDir: support + "/Microsoft Edge",
+            firefoxProfilesDir: support + "/Firefox/Profiles")
+    }()
 }

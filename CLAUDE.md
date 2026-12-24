@@ -133,6 +133,40 @@ populated in the existing walker (already computed `getBoundingClientRect` for t
 audit). Additive, backward compatible (nil when absent); `toWireNode` threads it through.
 2 new AXTree unit tests. Build green, **215 tests** pass (213 + 2 new). Patch release `v0.2.1`.
 
+**1016-audit hardening pins + docs-system wave landed (2026-10 → 2026-11, v0.2.4)** —
+pins the 1016-audit fixes and closes the Nov checklist (#27–#42): C-1 CDP capabilities
+are PER-CONNECTION (the translator carries the grant; the dead server-level `authedCaps`
+field was removed — an all-caps connection never elevates a scoped one on the same
+server); A-1 resolver fail-loud contract extracted into pure
+`FBActionDriver.classifyResolver(raw:) -> ResolverVerdict` (ok/stale/nonContract/noAnswer
+— ONLY `ok:true` succeeds; `ok:false`+not-stale, missing/mistyped keys, nil, and
+unparseable JSON all classify as failures the caller must surface; visual-click "miss"
+is reported honestly); C-2 `FBSession.close` teardown hops to main ASYNC (the old
+`DispatchQueue.main.sync` AB-BA-deadlocked when the reaper closed an idle session from
+the sessionmgr queue while main was inside any manager `queue.sync`; `webView`/`jsWedged`
+are NSLock-guarded, `hostWindow` is main-only); P-1 (#19, Python client) a frame-cap or
+mid-frame desync `FBError` now CLOSES the socket before re-raising — a desynced stream
+is never read again, the next op auto-reconnects. #32 closed audit-backlog residue
+(crash-gate seam, CDP readiness poll, harnesses raise hard on failure, CI hardening).
+Config governance: `FUSION_CLIENT_KEY` is the canonical env name (legacy
+`FUSION_MLX_API_KEY` deprecated — fusion-mlx resolves the alias chain);
+`scripts/uma_coexist.py` delegates key resolution to `fusion_core.config.client_key()`
+with an inline fallback for bare installs. #37 adopted the fusion docs-system v1.1
+contract: every in-repo markdown doc carries 12-key frontmatter (doc_id / product /
+class / entry / doc_type / bilingual title / audience / status / version / updated /
+owner / source_of_truth), validated by `ci/validate_docs.py` + the `docs` workflow —
+run the validator after editing any doc. #39 design review REJECTED browser-use's
+per-client CDP event-buffer daemon pattern for this shim (event emission is a burst
+after load completion, no streaming source to buffer; AXTree is extract-on-demand;
+multi-client isolation already enforced) — reopen ONLY if a real CDP backend or
+concurrent multi-agent shared sessions land, and then only with a session-owned ring
+buffer + explicit subscriptions (silent event loss is a rejected design); pinned
+deterministically by `CDPEventEmitterTests.testTwoConnectionsEventIsolation`. #42 CI
+retrofit: concurrency cancel-in-progress per ref + venv cache (websocket-client +
+tiktoken are the ONLY non-stdlib harness deps; the live-path job installs
+websocket-client itself — no runner site-packages drift). Build green, **309 tests**
+pass, release `v0.2.4`.
+
 Authoritative spec: `architecture/fusion-browser-prd-0826.md` (v2.0). Audit:
 `audit/fusion-browser-audit-0826.md`. This project's `README.md` documents the
 landed scope, source map, and protocol shape in detail.
@@ -140,12 +174,16 @@ landed scope, source map, and protocol shape in detail.
 ## Build / Test / Run
 
 ```bash
-cd /Users/dahai/fusion/fusion-browser
+cd ~/fusion/fusion-browser
 swift build -c release     # binary -> .build/release/fusion-browser (pure Swift, no plugin)
-swift test --disable-sandbox   # 300 tests (--disable-sandbox no longer required:
+swift test --disable-sandbox   # 309 tests (--disable-sandbox no longer required:
                                #  plugin gone; kept for compatibility)
 swift test --disable-sandbox --filter CDPServerTests
 .build/release/fusion-browser
+
+# Ubuntu (portable core only — see "Ubuntu compatibility build" below):
+# toolchain: ~/swift-dl/swift-6.4.3-RELEASE-ubuntu26.04/usr/bin on the Ubuntu box
+swift build && swift test   # 124 portable-core tests, 0 failures (Linux)
 ```
 
 No venv / Python needed for build (pure Swift). E-17~20 (#68): the Rust core was
@@ -162,18 +200,44 @@ Python client (v0.2.1, `client/python/fusion_browser_client/`): pure-socket UDS
 client for Python siblings. Its tests are separate from the Swift suite:
 
 ```bash
-cd /Users/dahai/fusion/fusion-browser/client/python
+cd ~/fusion/fusion-browser/client/python
 pip install -e ".[test]"
 pytest tests/ -v   # fake UDS server, no live engine needed
 ```
 
-B-6/R-6 CI: `.github/workflows/release-gate.yml` gates PRs to main. Two jobs —
+**Ubuntu compatibility build (2026-12-12).** The live engine core (WKWebView host
+window, SessionManager, ActionDriver, CDP shim, UDS routes, Keychain credentials,
+Chrome/Edge/Firefox cookie import) is macOS-only BY DESIGN — WebKit/AppKit/Security/
+CommonCrypto have no Linux equivalents and the PRD scopes the product to macOS 14+.
+What IS portable compiles and tests green on Ubuntu: `Package.swift` has an
+`#if os(Linux)` branch that builds `FusionBrowser` as a LIBRARY (excluding the 9
+macOS-only sources) so `swift build` + `swift test` run the deterministic portable
+suite on Linux (Swift 6.4.3, ubuntu26.04 toolchain): **124 tests, 0 failures**;
+macOS suite accounts 124 + 171 (9 excluded files) + 14 (InfraTests `SchedulerTests`/
+`QuotaTests` wrapped in `#if canImport(WebKit)`) = 309. Portability seams: Auth swaps
+`CryptoKit`→swift-crypto `Crypto` (package dep attached to the Linux target ONLY —
+macOS never links it); Logging falls back to NSLock (no os_log/os_unfair_lock);
+MemoryWatchdog samples VmRSS from `/proc/self/status` (Linux `totalRSSBytes` =
+host RSS honestly — no WebContent children exist); Config probes RAM via
+`sysconf(_SC_PHYS_PAGES)` and free memory via `/proc/meminfo` MemAvailable;
+VisualLocator needs `FoundationNetworking` + an `objCType "c"` boolean check instead
+of CFGetTypeID (M-16 fail-close preserved); AXTree's `extract(webview:)` is a thin
+WebKit wrapper over the portable `extract(rawJSON:)`. Do NOT put WebKit/AppKit/
+Security/CommonCrypto types into portable files; keep new pure logic (like
+`classifyResolver`/`extract(rawJSON:)`) in the portable region so Linux CI can pin it.
+
+B-6/R-6 CI: `.github/workflows/release-gate.yml` gates PRs to main. Three jobs —
 `build-and-test` (GitHub-hosted `macos-15` arm64: `swift build -c release` +
-`swift test --disable-sandbox`, the 300 deterministic tests, no GUI needed) and
+`swift test --disable-sandbox`, the 309 deterministic tests, no GUI needed),
+`linux-portable` (GitHub-hosted ubuntu + `swift:6.4.3-noble` container: builds the
+portable core via the Package.swift `#if os(Linux)` branch and runs the 124-test
+portable suite — informational until the operator adds it to branch protection) and
 `live-path-gate` (self-hosted `[self-hosted, macos, arm64, gui]` runner with a
 GUI session: full `scripts/release_gate.sh` — 11 live hard harnesses incl
 `ownership_smoke.py` + `perf_multipage.py`, needs a CoreGraphics display + main
-run loop for WKWebView). `live-path-gate` needs fusion-mlx on `:11434` for
+run loop for WKWebView). The live-path job installs `websocket-client` itself and
+caches the harness venv (websocket-client + tiktoken are the only non-stdlib harness
+deps). `live-path-gate` needs fusion-mlx on `:11434` for
 `uma_coexist`; set repo var `SKIP_UMA=1` to drop only that harness (10 of 11 still
 run — a missing harness fails hard, never a silent skip). Both jobs are required status checks (branch protection) — a
 failure blocks merge. The live path is NOT covered by `swift test` (ARCH-3), so
@@ -415,11 +479,18 @@ The six infra modules (each a single file, see README source map):
   fingerprint never matches → EVERY click/type returns `node_stale`. This was the
   most severe Phase 4-found bug; it broke the entire click+type contract.
 - **`create` with `initial_url`, `close`, AND execute navigate MUST run AppKit
-  ops on main.** `WKWebView.load` traps (exit 133) off-main. `create` wraps the
-  navigate in `DispatchQueue.main.async`; `FBSession.close` dispatches
-  `destroy()` to main via `DispatchQueue.main.sync`; `manager.close` extracts
-  the session under the queue lock FIRST, then tears down the webview on main
-  WITHOUT holding the queue lock (avoids main↔sessionmgr lock inversion).
+  ops on main — and teardown main-hops ASYNC, never `main.sync` from a
+  background caller.** `WKWebView.load` traps (exit 133) off-main. `create`
+  wraps the navigate in `DispatchQueue.main.async`; `FBSession.close` /
+  `manager.close` teardown hops to main via `DispatchQueue.main.async` (C-2,
+  1016 audit: the old `main.sync` AB-BA-deadlocked when the idle reaper closed
+  a session from the sessionmgr queue while main was inside any manager
+  `queue.sync` — pinned by `DestroyPathDeadlockTests`, which parks main on a
+  semaphore and closes from a background thread). `manager.close` still
+  extracts the session under the queue lock FIRST, then tears down the webview
+  on main WITHOUT holding the queue lock (avoids main↔sessionmgr lock
+  inversion); `webView`/`jsWedged` are NSLock-guarded (written on main, read
+  from the driver queue); `hostWindow` setup+destroy is main-only.
   Execute navigate hits the SAME trap: `ActionDriver.dispatch` runs inside the
   `runWithWatchdog` block on `DispatchQueue.global()`, so `WebView.navigate`
   must main-hop `wv.load` when off-main (sync semaphore wait; never sync-wait
@@ -513,6 +584,39 @@ The six infra modules (each a single file, see README source map):
   a failure mode cowork triggers). Live-pinned by `scripts/cdp_dom_smoke.py`
   Flow C (reorder between getFullAXTree and resolveNode → resolves current Nth,
   NOT the snapshotted element).
+- **A-1 resolver contract is fail-loud via the pure `FBActionDriver.classifyResolver(raw:)`.**
+  Click and type both switch on its verdict — ONLY `ok:true` proceeds; `ok:false` without
+  `stale:true`, missing/mistyped keys, a nil answer, or unparseable JSON all classify as
+  failures the caller must surface (never a silent success), and a visual-locator "miss"
+  is reported honestly. The branches live inside `dispatch()` (live WKWebView, ARCH-3),
+  so the classification is deliberately extracted into this pure static — keep new
+  resolver verdict logic there, not inline in `dispatch()`. Pinned by
+  `ResolverVerdictTests`.
+- **C-1: CDP capabilities are PER-CONNECTION.** The grant is carried by the connection's
+  `FBCDPTranslator` (minted at WS upgrade); there is NO server-level caps store (the dead
+  `authedCaps` field was removed). An all-caps connection never elevates a scoped one on
+  the same server — pinned by `CDPServerTests` isolation tests.
+- **P-1 (Python client): a desynced stream is closed, never read again.** Any frame-cap
+  or mid-frame transport `FBError` from `_request` / `FusionBrowserStream._recv` closes
+  the socket BEFORE re-raising; the next op auto-reconnects on a fresh connection.
+  Letting the error propagate with the socket open makes the next call read garbage.
+  Pinned by the `FaultServer` regression tests.
+- **Markdown docs must carry docs-system v1.1 frontmatter.** Every in-repo `.md` doc
+  needs the 12-key frontmatter (doc_id / product / class / entry / doc_type / bilingual
+  `title: {zh, en}` / audience / status / version / updated / owner / source_of_truth;
+  quote the owner value — `owner: "@dahai"` — for strict YAML parsers). Validate with
+  `python ci/validate_docs.py` after editing any doc; the `docs` workflow gates it.
+- **Ubuntu compat: publish files with `rename(2)`, never `FileManager.replaceItemAt`.**
+  swift-corelibs-foundation does not implement `replaceItemAt` (throws on Linux →
+  `FBProfileRegistry.save` silently lost writes and profiles.json was never created —
+  found live by the Linux test run). `rename(tmp, path)` is the same syscall
+  replaceItemAt ends up calling on macOS: atomic within the directory, works on both.
+  Same rule of thumb for any new atomic-write code in this package.
+- **`FUSION_CLIENT_KEY` is the canonical MLX/admin env name** (legacy
+  `FUSION_MLX_API_KEY` is a deprecated alias fusion-mlx still resolves). Harnesses
+  delegate resolution to `fusion_core.config.client_key()` (canonical env → settings.json
+  → warn) with an inline fallback for bare installs; fusion-mlx registered model IDs use
+  `--` separators (`mlx-community--Model-4bit`), never `/`.
 
 ## Downstream Consumer
 
@@ -526,9 +630,19 @@ rule — contract changes go issue → PR → landed code in that order.
 
 ## Monorepo Context
 
-One of ~27 `fusion-*` sub-projects under `/Users/dahai/fusion`. Authoritative
-monorepo guide: `/Users/dahai/fusion/CLAUDE.md` (env setup, fusion-mlx inference
+One of ~27 `fusion-*` sub-projects under `~/fusion`. Authoritative
+monorepo guide: `~/fusion/CLAUDE.md` (env setup, fusion-mlx inference
 engine at `localhost:11434`, architecture layers, "一核九端" overview).
+
+**`AGENTS.md` in this repo is binding** — it defines the dedicated-coder role
+(issue execution via `gh issue view`, handover comments on the assigned issue)
+and the mandatory global engineering rules: cross-repo GitHub issues are allowed
+for any `dahai80/fusion-*` repo but must document source repo, interface
+contract, and blocking relationship, and MUST be cross-linked as a comment on
+the parent issue; ports come from `~/fusion/architecture/port-registry.yaml`
+(register BEFORE binding, `127.0.0.1` default, `python scripts/check-ports.py`
+until PASS); long-running processes set their title to
+`fusion-{product} [role] [:port]` via setproctitle.
 
 Per monorepo rules: only modify code in this project's own directory; upstream
 issues go to `architecture/` and the owning project first, then a PR; all code

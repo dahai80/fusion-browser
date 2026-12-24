@@ -159,6 +159,9 @@ public final class FBMemoryWatchdog {
     }
 
     // mach_task_basic_info.resident_size = RSS in bytes for the calling task.
+    // Ubuntu compat: no Mach on Linux — read VmRSS from /proc/self/status (same
+    // quantity: resident pages of the calling task, bytes).
+    #if os(macOS)
     public static func currentRSSBytes() -> Int {
         var info = mach_task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
@@ -170,6 +173,20 @@ public final class FBMemoryWatchdog {
         if kr != KERN_SUCCESS { return 0 }
         return Int(info.resident_size)
     }
+    #else
+    public static func currentRSSBytes() -> Int {
+        guard let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) else {
+            return 0
+        }
+        for line in status.split(separator: "\n") where line.hasPrefix("VmRSS:") {
+            // "VmRSS:\t   12345 kB" — kB on Linux means 1024 bytes (kernel convention).
+            let parts = line.split(separator: " ")
+            guard parts.count >= 2, let kb = Int(parts[1]) else { return 0 }
+            return kb * 1024
+        }
+        return 0
+    }
+    #endif
 
     // H-2: total RSS = host RSS + the RSS of every WebContent process descended from this
     // process. WKWebView renders off-process; the host shell's mach_task_self_ RSS misses the
@@ -183,6 +200,12 @@ public final class FBMemoryWatchdog {
     // 0 and continues (a partial sum still beats the old host-only blind spot). Falls back to
     // host-only RSS if libproc enumeration fails entirely so the watchdog never goes silent.
     public static func totalRSSBytes() -> Int {
+        // Ubuntu compat: the family walk enumerates WKWebView WebContent renderers,
+        // which do not exist on Linux — the portable core has no browser children,
+        // so total = host RSS (honest host-side bound, same as currentRSSBytes).
+        #if !os(macOS)
+        return currentRSSBytes()
+        #else
         let hostRSS = currentRSSBytes()
         let ourPid = Int(getpid())
         // proc_listallpids(nil, 0) returns the count of all PIDs (pass nil to size).
@@ -226,5 +249,6 @@ public final class FBMemoryWatchdog {
             webContentRSS += Int(ru.ri_resident_size)
         }
         return hostRSS + webContentRSS
+        #endif
     }
 }

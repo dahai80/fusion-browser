@@ -14,12 +14,19 @@ on:
 # tests are deterministic (no live webview). The live automation surface is verified
 # ONLY by the built release binary + the Python harnesses in scripts/ (release_gate.sh).
 #
-# Two jobs:
-#   build-and-test  — GitHub-hosted macOS-15 arm64. swift build + swift test (300).
+# Three jobs:
+#   build-and-test  — GitHub-hosted macOS-15 arm64. swift build + swift test (309).
 #                     Fast, reliable, no special runner. Proves the package compiles
 #                     and deterministic tests pass on a clean machine. NOTE: macOS-14
 #                     image ships Swift 5.10 only — the package needs Swift 6.0
 #                     (Package.swift swift-tools-version 6.0.0), so macOS-15 is required.
+#   linux-portable  — GitHub-hosted ubuntu + official swift container. Builds the
+#                     PORTABLE CORE ONLY (Package.swift #if os(Linux) branch excludes
+#                     the WebKit/Keychain sources — WKWebView has no Linux equivalent)
+#                     and runs the 124-test deterministic portable suite. Pins the
+#                     cross-platform seams (Crypto/CryptoKit swap, NSLock logging,
+#                     /proc RSS probes, rename(2) publish) so a macOS-only type or
+#                     corelibs-unimplemented API can no longer creep into portable files.
 #   live-path-gate  — self-hosted macOS runner with a GUI session (WKWebView needs a
 #                     CoreGraphics display + main run loop to navigate/evaluate/screenshot)
 #                     AND a running fusion-mlx inference engine (uma_coexist samples
@@ -28,8 +35,10 @@ on:
 #                     runner without fusion-mlx, set SKIP_UMA=1 to drop the one MLX
 #                     harness (the other 10 live harnesses need only the GUI session).
 #
-# Both jobs must pass to merge a PR (branch protection: required status check =
-# "build-and-test" + "live-path-gate"). Failures block merge per the R-6 验收标准.
+# build-and-test + live-path-gate must pass to merge a PR (branch protection: required
+# status check = "build-and-test" + "live-path-gate"). Failures block merge per the
+# R-6 验收标准. linux-portable is informational until the operator adds
+# "linux-portable" to the branch-protection required checks.
 
 # fusion#2 CI retrofit (#41): superseded runs of the same ref are cancelled — a
 # rapid push series never queues 2-3 redundant 13-minute live gates.
@@ -56,6 +65,26 @@ jobs:
 
       - name: Unit tests (300, deterministic — no live WKWebView)
         run: swift test --disable-sandbox
+
+  linux-portable:
+    name: linux portable core (compatibility)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      # Official Swift image (Ubuntu noble base). Must match the toolchain the
+      # compat build was verified against (6.4.3).
+      image: swift:6.4.3-noble
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build (portable core — macOS-only sources excluded by Package.swift)
+        run: swift build
+
+      - name: Portable-core unit tests (124, deterministic)
+        run: swift test
 
   live-path-gate:
     name: live WKWebView path (release_gate.sh)
