@@ -120,11 +120,12 @@ def main():
     errors = []
     try:
         s = None
-        for _ in range(50):
+        for _ in range(150):
             try:
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(SOCK); break
             except Exception:
                 if s: s.close()
+                s = None
                 time.sleep(0.1)
         if s is None:
             raise SystemExit("[uma_coexist] FAIL: could not connect to UDS socket")
