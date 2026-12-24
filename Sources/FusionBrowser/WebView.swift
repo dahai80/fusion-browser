@@ -502,6 +502,36 @@ public final class FBWebView: NSObject, WKNavigationDelegate, WKUIDelegate {
         return out
     }
 
+    // Issue #46: coordinate-space evidence for the state response. Frame reads on
+    // WKWebView are main-thread; same off-main sync-hop pattern as screenshotSync.
+    // scale = backingScaleFactor of the hosting screen (nil when off-screen/none yet).
+    public func viewportInfo(timeoutMs: Int = 2_000) -> (width: Int, height: Int, scale: Double?) {
+        guard Thread.isMainThread == false else {
+            log.error("WebView", "viewportInfo called on main -> would deadlock; returning zeros")
+            return (0, 0, nil)
+        }
+        let sem = DispatchSemaphore(value: 0)
+        var out = (0, 0, nil as Double?)
+        DispatchQueue.main.async { [weak self] in
+            if let wv = self?.webView {
+                let f = wv.frame
+                let s: Double?
+                if let bs = wv.window?.backingScaleFactor, bs > 0 {
+                    s = Double(bs)
+                } else {
+                    s = nil
+                }
+                out = (Int(f.width), Int(f.height), s)
+            }
+            sem.signal()
+        }
+        if sem.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
+            log.warn("WebView", "viewportInfo timeout")
+            return (0, 0, nil)
+        }
+        return out
+    }
+
     public func destroy() {
         webView?.stopLoading()
         webView?.removeFromSuperview()

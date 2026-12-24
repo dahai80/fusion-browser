@@ -94,6 +94,15 @@ class SessionInfo:
     executionTimeMs: int = 0
     sessionRecovered: bool = False
     evaluateResult: Optional[str] = None
+    # Issue #46: coordinate-space evidence. viewport = CSS-pixel webview frame;
+    # screenshot dims = actual PNG pixels; deviceScaleFactor converts CSS->physical.
+    # bboxCoordinateSpace is the unit of interactiveNodes[].bbox (getBoundingClientRect).
+    viewportWidth: Optional[int] = None
+    viewportHeight: Optional[int] = None
+    screenshotWidth: Optional[int] = None
+    screenshotHeight: Optional[int] = None
+    deviceScaleFactor: Optional[float] = None
+    bboxCoordinateSpace: Optional[str] = None
 
     @classmethod
     def from_state(cls, d: dict) -> "SessionInfo":
@@ -117,6 +126,12 @@ class SessionInfo:
             executionTimeMs=int(d.get("execution_time_ms", d.get("executionTimeMs", 0))),
             sessionRecovered=bool(d.get("session_recovered", d.get("sessionRecovered", False))),
             evaluateResult=d.get("evaluate_result", d.get("evaluateResult")),
+            viewportWidth=d.get("viewport_width", d.get("viewportWidth")),
+            viewportHeight=d.get("viewport_height", d.get("viewportHeight")),
+            screenshotWidth=d.get("screenshot_width", d.get("screenshotWidth")),
+            screenshotHeight=d.get("screenshot_height", d.get("screenshotHeight")),
+            deviceScaleFactor=d.get("device_scale_factor", d.get("deviceScaleFactor")),
+            bboxCoordinateSpace=d.get("bbox_coordinate_space", d.get("bboxCoordinateSpace")),
         )
 
 
@@ -289,7 +304,8 @@ class FusionBrowserClient:
         return sid
 
     def execute(self, session_id: str, action: str, target_node_id: Optional[str] = None,
-                payload_text: Optional[str] = None, trace_id: Optional[str] = None) -> SessionInfo:
+                payload_text: Optional[str] = None, trace_id: Optional[str] = None,
+                scroll_delta_y: Optional[float] = None) -> SessionInfo:
         p: dict = {"session_id": session_id, "action": action}
         if target_node_id is not None:
             p["target_node_id"] = target_node_id
@@ -297,6 +313,10 @@ class FusionBrowserClient:
             p["payload_text"] = payload_text
         if trace_id is not None:
             p["trace_id"] = trace_id
+        # Issue #45: explicit vertical scroll delta (wire key scroll_delta_y; engine
+        # defaults to 300 when absent).
+        if scroll_delta_y is not None:
+            p["scroll_delta_y"] = scroll_delta_y
         resp = self._request({"type": "execute", "payload": p})
         return SessionInfo.from_state(resp.get("payload", {}))
 
@@ -309,8 +329,10 @@ class FusionBrowserClient:
     def type_text(self, session_id: str, node_id: str, text: str) -> SessionInfo:
         return self.execute(session_id, action="type_text", target_node_id=node_id, payload_text=text)
 
-    def scroll(self, session_id: str, payload_text: Optional[str] = None) -> SessionInfo:
-        return self.execute(session_id, action="scroll", payload_text=payload_text)
+    def scroll(self, session_id: str, payload_text: Optional[str] = None,
+               scroll_delta_y: Optional[float] = None) -> SessionInfo:
+        return self.execute(session_id, action="scroll", payload_text=payload_text,
+                            scroll_delta_y=scroll_delta_y)
 
     def screenshot(self, session_id: str) -> SessionInfo:
         return self.execute(session_id, action="screenshot")

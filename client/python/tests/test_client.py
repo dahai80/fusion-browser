@@ -111,7 +111,10 @@ class FakeServer:
                 ],
                 "screenshot_png": base64.b64encode(b"PNGDATA").decode(),
                 "has_security_injection_blocked": False, "execution_time_ms": 5,
-                "session_recovered": False, "evaluate_result": None}}
+                "session_recovered": False, "evaluate_result": None,
+                "viewport_width": 1280, "viewport_height": 800,
+                "screenshot_width": 2560, "screenshot_height": 1600,
+                "device_scale_factor": 2.0, "bbox_coordinate_space": "css_pixels"}}
         if t == "close":
             return {"type": "closed", "sessionId": msg.get("session_id")}
         if t == "metrics":
@@ -186,6 +189,30 @@ def test_execute_returns_nodes_with_bbox(fake_server):
     assert (n0.bbox.x, n0.bbox.y, n0.bbox.width, n0.bbox.height) == (1.0, 2.0, 3.0, 4.0)
     assert st.interactiveNodes[1].bbox is None
     assert st.screenshotPng == b"PNGDATA"
+    assert (st.viewportWidth, st.viewportHeight) == (1280, 800)
+    assert (st.screenshotWidth, st.screenshotHeight) == (2560, 1600)
+    assert st.deviceScaleFactor == 2.0
+    assert st.bboxCoordinateSpace == "css_pixels"
+
+
+def test_scroll_passes_scroll_delta_y(fake_server):
+    srv, path = fake_server
+    with FusionBrowserClient(socket_path=path, token="test-token") as c:
+        sid = c.create_session()
+        c.scroll(sid, scroll_delta_y=650)
+        c.execute(sid, action="scroll", scroll_delta_y=12.5)
+    bodies = [r["payload"] for r in srv.requests if r["type"] == "execute"]
+    assert bodies[0]["scroll_delta_y"] == 650
+    assert bodies[1]["scroll_delta_y"] == 12.5
+
+
+def test_scroll_omits_scroll_delta_y_when_absent(fake_server):
+    srv, path = fake_server
+    with FusionBrowserClient(socket_path=path, token="test-token") as c:
+        sid = c.create_session()
+        c.scroll(sid)
+    body = next(r["payload"] for r in srv.requests if r["type"] == "execute")
+    assert "scroll_delta_y" not in body
 
 
 def test_convenience_methods(fake_server):

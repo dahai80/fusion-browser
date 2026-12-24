@@ -415,6 +415,12 @@ public final class FBActionDriver {
         // Issue #25: push a frame after the action completed (cheap no-op when nobody
         // subscribed; the hub throttles + skips in-flight captures).
         streamHub?.publish(sessionId: sid, webview: wv)
+        // Issue #46: coordinate-space evidence. bbox comes from getBoundingClientRect
+        // (CSS pixels) over the viewport frame; the PNG pixel dims bind it to the
+        // screenshot via deviceScaleFactor. Never blocks the action: viewportInfo has
+        // its own timeout and degrades to zeros/nil.
+        let vp = wv.viewportInfo()
+        let shotDims = capturedPng.flatMap { FBActionDriver.pngDimensions($0) }
         return BrowserStateResponse(sessionId: sid, url: res?.url ?? wv.currentUrl(),
                                     title: res?.title ?? wv.currentTitle(),
                                     axTreeMarkdown: md, interactiveNodes: nodes,
@@ -422,7 +428,13 @@ public final class FBActionDriver {
                                     hasSecurityInjectionBlocked: audit.hiddenNodesPurged > 0,
                                     executionTimeMs: ms, securityAudit: audit,
                                     sessionRecovered: false, traceId: traceId,
-                                    evaluateResult: evalResultJson)
+                                    evaluateResult: evalResultJson,
+                                    viewportWidth: vp.width > 0 ? vp.width : nil,
+                                    viewportHeight: vp.height > 0 ? vp.height : nil,
+                                    screenshotWidth: shotDims?.width,
+                                    screenshotHeight: shotDims?.height,
+                                    deviceScaleFactor: vp.scale,
+                                    bboxCoordinateSpace: vp.width > 0 ? "css_pixels" : nil)
     }
 
     // T3.4: best-effort visual grounding fallback. Screenshot + VLM coordinate predict,
@@ -463,8 +475,19 @@ public final class FBActionDriver {
         return locator.predict(screenshot: png, description: description, viewportSize: (w: 1280, h: 800))
     }
 
-    // NFR-R: crash recovery. Rebuild replays idempotent only; depth cap 1.
-    // L-1: recovered must be TRUTHFUL. The old code marked recovered:true on BOTH branches
+    // Issue #46: parse PNG IHDR pixel dims without decoding the image (8-byte sig +
+    // 4-byte chunk len + "IHDR" + big-endian width/height at offsets 16/20).
+    static func pngDimensions(_ data: Data) -> (width: Int, height: Int)? {
+        let sig: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        guard data.count >= 24, data.starts(with: sig) else { return nil }
+        let bytes = [UInt8](data[16..<24])
+        let w = Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3])
+        let h = Int(bytes[4]) << 24 | Int(bytes[5]) << 16 | Int(bytes[6]) << 8 | Int(bytes[7])
+        guard w > 0, h > 0 else { return nil }
+        return (w, h)
+    }
+
+    // NFR-R: crash recovery. Rebuild replays idempotent only; depth cap 1.    // L-1: recovered must be TRUTHFUL. The old code marked recovered:true on BOTH branches
     // without actually re-navigating (the comment said "handled by next request"), so a
     // caller saw recovered=true + error and wrongly assumed a consistent session. We do NOT
     // replay (no lastUrl re-navigate path), so report recovered:false on every branch — the
