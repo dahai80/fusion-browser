@@ -71,8 +71,7 @@ jobs:
         run: |
           KC="$RUNNER_TEMP/fb-ci.keychain"
           security delete-keychain "$KC" 2>/dev/null || true
-          security create-keychain -p "fb-ci-$RANDOM$RANDOM" "$KC"
-          security unlock-keychain -p "fb-ci-$RANDOM$RANDOM" "$KC"
+          security create-keychain -p "fb-ci-local" "$KC"
           security set-keychain-settings -t 3600 "$KC"
           security list-keychains -d user -s "$KC" login.keychain
 
