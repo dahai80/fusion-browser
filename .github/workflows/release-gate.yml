@@ -49,13 +49,31 @@ concurrency:
 jobs:
   build-and-test:
     name: build + unit tests (deterministic)
-    runs-on: macos-15
+    # Moved to the self-hosted GUI runner on 2026-12-24: BOTH hosted images
+    # (macos-15, then macos-26) hung with zero steps executed across 5
+    # consecutive runs (GitHub-side capacity incident). The deterministic
+    # suite needs a working Keychain — the self-hosted runner's xctest
+    # subprocess hits errSecInteractionNotAllowed, so the job creates a
+    # job-scoped keychain, makes it default, and restores the login keychain
+    # afterwards. Same git-over-SSH routing as the live job (github.com:443
+    # is blocked on the runner host).
+    runs-on: [self-hosted, macos, arm64, gui]
     timeout-minutes: 30
     steps:
+      - name: Route git over SSH (HTTPS to github.com blocked on runner host)
+        run: |
+          git config --file "$RUNNER_TEMP/job-gitconfig" url."git@github.com:".insteadOf "https://github.com/"
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/job-gitconfig" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode.app || true
+      - name: Create job-scoped keychain (xctest credential tests need a default keychain)
+        run: |
+          KC="$RUNNER_TEMP/fb-ci.keychain"
+          security delete-keychain "$KC" 2>/dev/null || true
+          security create-keychain -p "fb-ci-local" "$KC"
+          security set-keychain-settings -t 3600 "$KC"
+          security list-keychains -d user -s "$KC" login.keychain
 
       - name: Swift version
         run: swift --version
@@ -63,8 +81,14 @@ jobs:
       - name: Build (release)
         run: swift build -c release --disable-sandbox
 
-      - name: Unit tests (300, deterministic — no live WKWebView)
+      - name: Unit tests (312, deterministic — no live WKWebView)
         run: swift test --disable-sandbox
+
+      - name: Restore login keychain
+        if: always()
+        run: |
+          security list-keychains -d user -s login.keychain
+          security delete-keychain "$RUNNER_TEMP/fb-ci.keychain" 2>/dev/null || true
 
   linux-portable:
     name: linux portable core (compatibility)

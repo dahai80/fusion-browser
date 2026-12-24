@@ -233,6 +233,17 @@ public struct BrowserStateResponse: Codable {
     // nil for non-evaluate actions, or when the eval returned undefined/threw/timed out.
     // CDP handleEvaluate decodes this into {result:{type,value}}; UDS callers may read it too.
     public var evaluateResult: String?
+    // Issue #46: coordinate-space evidence for bbox binding.
+    // viewportWidth/Height = CSS-pixel webview frame (source of bbox coordinates).
+    // screenshotWidth/Height = actual PNG pixel dims (IHDR) — CSS * deviceScaleFactor.
+    // bboxCoordinateSpace is a constant "css_pixels" (getBoundingClientRect unit).
+    // All optional: absent on error responses and on engines older than this field.
+    public var viewportWidth: Int?
+    public var viewportHeight: Int?
+    public var screenshotWidth: Int?
+    public var screenshotHeight: Int?
+    public var deviceScaleFactor: Double?
+    public var bboxCoordinateSpace: String?
 
     public init(sessionId: String, url: String, title: String, axTreeMarkdown: String,
                 interactiveNodes: [AXTreeNode], screenshotJpeg: Data? = nil,
@@ -240,7 +251,10 @@ public struct BrowserStateResponse: Codable {
                 hasSecurityInjectionBlocked: Bool = false, executionTimeMs: Int = 0,
                 securityAudit: SecurityAuditResult? = nil, sessionRecovered: Bool = false,
                 error: FBError? = nil, traceId: String? = nil,
-                evaluateResult: String? = nil) {
+                evaluateResult: String? = nil,
+                viewportWidth: Int? = nil, viewportHeight: Int? = nil,
+                screenshotWidth: Int? = nil, screenshotHeight: Int? = nil,
+                deviceScaleFactor: Double? = nil, bboxCoordinateSpace: String? = nil) {
         self.sessionId = sessionId
         self.url = url
         self.title = title
@@ -255,6 +269,12 @@ public struct BrowserStateResponse: Codable {
         self.error = error
         self.traceId = traceId
         self.evaluateResult = evaluateResult
+        self.viewportWidth = viewportWidth
+        self.viewportHeight = viewportHeight
+        self.screenshotWidth = screenshotWidth
+        self.screenshotHeight = screenshotHeight
+        self.deviceScaleFactor = deviceScaleFactor
+        self.bboxCoordinateSpace = bboxCoordinateSpace
     }
 }
 

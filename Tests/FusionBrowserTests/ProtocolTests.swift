@@ -111,4 +111,60 @@ final class ProtocolTests: XCTestCase {
         let body = Data("{\"type\":\"future_op\",\"payload\":{}}".utf8)
         XCTAssertThrowsError(try FBFrame.decode(body, as: FBRequest.self))
     }
+
+    // Issue #46: coordinate-space evidence fields round-trip through the wire codec
+    // and default to nil so error responses / old engines stay clean.
+    func testViewportMetadataRoundtrip() throws {
+        let resp = FBResponse.state(BrowserStateResponse(
+            sessionId: "s1", url: "https://x/", title: "t", axTreeMarkdown: "",
+            interactiveNodes: [], viewportWidth: 1280, viewportHeight: 800,
+            screenshotWidth: 2560, screenshotHeight: 1600,
+            deviceScaleFactor: 2.0, bboxCoordinateSpace: "css_pixels"))
+        guard case .state(let r) = try roundtripResponse(resp) else {
+            return XCTFail("expected state")
+        }
+        XCTAssertEqual(r.viewportWidth, 1280)
+        XCTAssertEqual(r.viewportHeight, 800)
+        XCTAssertEqual(r.screenshotWidth, 2560)
+        XCTAssertEqual(r.screenshotHeight, 1600)
+        XCTAssertEqual(r.deviceScaleFactor, 2.0)
+        XCTAssertEqual(r.bboxCoordinateSpace, "css_pixels")
+    }
+
+    func testViewportMetadataDefaultsNil() throws {
+        let resp = FBResponse.state(BrowserStateResponse(
+            sessionId: "s1", url: "https://x/", title: "t", axTreeMarkdown: "",
+            interactiveNodes: []))
+        guard case .state(let r) = try roundtripResponse(resp) else {
+            return XCTFail("expected state")
+        }
+        XCTAssertNil(r.viewportWidth)
+        XCTAssertNil(r.viewportHeight)
+        XCTAssertNil(r.screenshotWidth)
+        XCTAssertNil(r.screenshotHeight)
+        XCTAssertNil(r.deviceScaleFactor)
+        XCTAssertNil(r.bboxCoordinateSpace)
+    }
+
+    // Issue #46: PNG IHDR parser — real header bytes, wrong magic, truncated, zero dims.
+    // canImport(WebKit): FBActionDriver lives in a macOS-only source excluded from the
+    // Linux portable target (same convention as InfraTests Scheduler/Quota).
+    #if canImport(WebKit)
+    func testPngDimensions() {
+        let sig: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        var png = Data(sig)
+        png.append(contentsOf: [0, 0, 0, 13]) // IHDR len
+        png.append(contentsOf: Array("IHDR".utf8))
+        png.append(contentsOf: [0, 0, 10, 0]) // width 2560
+        png.append(contentsOf: [0, 0, 6, 64]) // height 1600
+        png.append(contentsOf: Array(repeating: 0, count: 8))
+        XCTAssertEqual(FBActionDriver.pngDimensions(png)?.width, 2560)
+        XCTAssertEqual(FBActionDriver.pngDimensions(png)?.height, 1600)
+
+        XCTAssertNil(FBActionDriver.pngDimensions(Data([0x00, 0x01, 0x02, 0x03])))
+        XCTAssertNil(FBActionDriver.pngDimensions(Data(sig)))
+        var zero = Data(sig); zero.append(contentsOf: Array(repeating: 0, count: 16))
+        XCTAssertNil(FBActionDriver.pngDimensions(zero))
+    }
+    #endif
 }

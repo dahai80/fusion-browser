@@ -93,13 +93,14 @@ def main():
     try:
         # Wait for the socket to come up (bind race with process start).
         s = None
-        for _ in range(50):
+        for _ in range(150):
             try:
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 s.connect(SOCK)
                 break
             except (FileNotFoundError, ConnectionRefusedError):
                 if s: s.close()
+                s = None
                 time.sleep(0.1)
         if s is None:
             raise SystemExit("[verify_nonpersistent] FAIL: could not connect to UDS socket")

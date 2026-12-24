@@ -27,6 +27,22 @@ the browser without reverse-engineering the schema from Swift sources.
 
 ## Install
 
+Two supported paths — pick one (issue #47):
+
+**Versioned tag URL (no checkout needed, any machine):**
+
+```bash
+pip install "fusion-browser-client @ git+https://github.com/dahai80/fusion-browser@v0.2.8#subdirectory=client/python"
+```
+
+**Release wheel (pinned artifact, attached to each GitHub release):**
+
+```bash
+pip install https://github.com/dahai80/fusion-browser/releases/download/v0.2.8/fusion_browser_client-0.2.0-py3-none-any.whl
+```
+
+**Editable (monorepo development only, sibling checkout):**
+
 ```bash
 cd client/python
 pip install -e ".[test]"

@@ -71,7 +71,7 @@ def write_config():
 def start_engine():
     proc = subprocess.Popen([BIN], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     # wait for the socket to come up
-    for _ in range(50):
+    for _ in range(150):
         if proc.poll() is not None:
             break
         try:
@@ -81,6 +81,7 @@ def start_engine():
         except Exception:
             if s:
                 s.close()
+                s = None
             time.sleep(0.1)
     return proc, None
 

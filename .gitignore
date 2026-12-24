@@ -11,3 +11,4 @@ scripts/*-report.json
 client/python/**/__pycache__/
 client/python/*.egg-info/
 client/python/.pytest_cache/
+build/
